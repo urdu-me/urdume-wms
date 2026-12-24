@@ -66,11 +66,27 @@ function suggestionCard(s, thresholds) {
 
 export async function render(root) {
   return renderPage(root, async (r, isCurrent) => {
-    const data = await get('/picking/suggestions');
+    const [data, pdata, ldata] = await Promise.all([
+      get('/picking/suggestions'),
+      get('/products'),
+      get('/locations?status=active')
+    ]);
     if (!isCurrent()) return;
     const suggestions = data.suggestions || [];
     const t = data.thresholds || {};
+    const products = pdata.products || [];
+    const locations = ldata.locations || [];
     const today = new Date().toLocaleDateString('pt-BR');
+
+    const pickMap = new Map();
+    for (const l of locations) {
+      if (Number(l.pick_min) > 0 && l.status === 'active' && l.product_id) {
+        const key = Number(l.product_id);
+        if (!pickMap.has(key)) pickMap.set(key, []);
+        pickMap.get(key).push(l);
+      }
+    }
+    const pickableProducts = products.filter(p => pickMap.has(Number(p.id)));
 
     const actions = `<button class="btn ghost sm" type="button" id="pickRefresh">${icon('refresh', 15)}Atualizar</button>`;
 
@@ -80,11 +96,88 @@ export async function render(root) {
         ${icon('clock', 16)}
         <span>Regra FEFO ativa: a origem é o palete armazenado de menor validade ainda válida, fora de posições de picking. Criticidade atual: crítico ≤ <strong>${t.expiry_critical_days}</strong> dias · atenção ≤ <strong>${t.expiry_warning_days}</strong> dias. ${suggestions.length ? `<strong>${suggestions.length}</strong> posição(ões) abaixo do mínimo.` : 'Tudo abastecido.'}</span>
       </div>
+      <section class="card pick-direct">
+        <div class="card-head">
+          <div>
+            <h2>Abastecer por produto</h2>
+            <p class="muted">Selecione o produto e o sistema abastece a posição de picking abaixo do mínimo com o palete de menor validade do estoque (FEFO).</p>
+          </div>
+        </div>
+        <form id="pickDirectForm" class="form" novalidate>
+          <div class="form-error" role="alert" hidden></div>
+          <div class="field-grid two">
+            <label class="field"><span>Produto *</span>
+              <select id="pickProduct" name="product_id" ${pickableProducts.length ? '' : 'disabled'}>
+                <option value="">${pickableProducts.length ? 'Selecione um produto' : 'Nenhum produto com picking ativo'}</option>
+                ${pickableProducts.map(p => {
+                  const locs = pickMap.get(Number(p.id)) || [];
+                  const below = locs.filter(l => Number(l.qty) < Number(l.pick_min)).length;
+                  return `<option value="${p.id}">${esc(p.sku)} · ${esc(p.name)}${below ? ` · ${below} abaixo do mínimo` : ''}</option>`;
+                }).join('')}
+              </select>
+              <small>${pickableProducts.length
+                ? `${pickableProducts.length} produto(s) com posição de picking ativa.`
+                : 'Cadastre uma posição de picking com produto fixo e mínimo em Estrutura.'}</small>
+            </label>
+            <div class="field"><span>Posições de picking do produto</span>
+              <div id="pickLocInfo" class="muted small">Selecione um produto para ver as posições de picking.</div>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" id="pickDirectBtn" type="submit" ${pickableProducts.length ? '' : 'disabled'}>${icon('refresh', 16)}Abastecer (FEFO)</button>
+          </div>
+        </form>
+      </section>
       <div id="pickList">${suggestions.length
         ? suggestions.map(s => suggestionCard(s, t)).join('')
         : emptyState('check', 'Picking abastecido', `Nenhuma posição de picking está abaixo do mínimo configurado em ${today}.`)}</div>`;
 
     const list = r.querySelector('#pickList');
+    const form = r.querySelector('#pickDirectForm');
+    const productSel = r.querySelector('#pickProduct');
+    const locInfo = r.querySelector('#pickLocInfo');
+    const directBtn = r.querySelector('#pickDirectBtn');
+
+    function updateLocInfo() {
+      const id = Number(productSel.value);
+      const locs = pickMap.get(id) || [];
+      if (!id || !locs.length) {
+        locInfo.textContent = id ? 'Produto sem posição de picking ativa.' : 'Selecione um produto para ver as posições de picking.';
+        return;
+      }
+      locInfo.innerHTML = locs.map(l => {
+        const cur = Number(l.qty || 0);
+        const min = Number(l.pick_min || 0);
+        const max = Number(l.pick_max || 0);
+        const state = cur < min ? '<span class="badge exp-vencido">abaixo do mínimo</span>'
+          : (max > 0 && cur >= max ? '<span class="badge st-on">no máximo</span>' : '<span class="badge exp-ok">abastecida</span>');
+        return `<div class="pick-loc-line"><strong class="mono">${esc(l.code)}</strong> · ${fmtQty(cur)} atual · mín ${fmtQty(min)}${max > 0 ? ` · máx ${fmtQty(max)}` : ''} ${state}</div>`;
+      }).join('');
+    }
+    productSel.addEventListener('change', updateLocInfo);
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = form.querySelector('.form-error');
+      errBox.hidden = true;
+      const productId = Number(productSel.value);
+      if (!productId) {
+        errBox.textContent = 'Selecione um produto.';
+        errBox.hidden = false;
+        return;
+      }
+      setBusy(directBtn, true, 'Abastecendo…');
+      try {
+        const res = await post('/picking/replenish', { product_id: productId });
+        toast(`Abastecimento FEFO: ${res.pallet.code} → ${res.pallet.location_code}.`);
+        render(root);
+      } catch (err) {
+        toast(err.message, 'error');
+        setBusy(directBtn, false);
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+      }
+    });
 
     r.querySelector('#pickRefresh').addEventListener('click', () => render(root));
 
@@ -93,7 +186,6 @@ export async function render(root) {
       if (!btn) return;
       const locationId = Number(btn.dataset.exec);
       const palletId = Number(btn.dataset.pallet);
-      const sug = suggestions.find(s => s.location_id === locationId);
       setBusy(btn, true, 'Abastecendo…');
       try {
         const res = await post('/picking/execute', { location_id: locationId, pallet_id: palletId });

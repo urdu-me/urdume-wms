@@ -1,7 +1,8 @@
-import { get, qs } from '../api.js';
+import { get, post, put } from '../api.js';
+import { can } from '../store.js';
 import {
   icon, esc, fmtQty, fmtDate, expiryBadge, zoneTypeLabel, locTypeLabel,
-  renderPage, pageHead, emptyState, openModal, spinner, toast
+  renderPage, pageHead, emptyState, openModal, spinner, toast, setBusy
 } from '../ui.js';
 
 let zoneFilter = '';
@@ -53,46 +54,167 @@ function aisleBlock(aisle, list, zoneColor) {
   return html;
 }
 
-async function openLocationDetail(locId) {
+function pickingPanelHtml(l) {
+  const isPicking = Number(l.pick_min) > 0 || Number(l.pick_max) > 0 || l.type === 'picking';
+  if (!isPicking) return '';
+  const managed = Number(l.pick_min) > 0;
+  const canReplenish = can('picking.manage') && managed && l.status === 'active' && !!l.product_id;
+  const canAdjust = can('structure.manage');
+  const atMax = Number(l.pick_max) > 0 && Number(l.qty) >= Number(l.pick_max);
+  return `
+    <section class="pick-panel" aria-label="Abastecimento de picking">
+      <div class="pick-panel-head">
+        <div>
+          <span class="pick-kicker">Abastecimento de picking</span>
+          <p class="muted small">${managed
+            ? `Quantidade na face ${fmtQty(l.qty)} ${esc(l.product_unit || '')} · mínimo ${fmtQty(l.pick_min)} · máximo ${Number(l.pick_max) > 0 ? fmtQty(l.pick_max) : 'sem limite'}`
+            : 'Posição de picking sem mínimo configurado.'}</p>
+        </div>
+      </div>
+      ${!l.product_id ? `<p class="hint">${icon('alert', 14)} Defina um produto fixo na posição para habilitar o abastecimento FEFO.</p>` : ''}
+      ${atMax && managed ? `<p class="hint">${icon('alert', 14)} A quantidade atual já atingiu o máximo de picking.</p>` : ''}
+      <div class="pick-panel-actions">
+        ${canReplenish ? `<button class="btn primary" type="button" data-replenish>${icon('refresh', 16)}Abastecer (FEFO)</button>` : ''}
+        ${canAdjust ? `<button class="btn ghost" type="button" data-adjust aria-expanded="false">${icon('edit', 16)}Ajustar valores do picking</button>` : ''}
+      </div>
+      ${canAdjust ? `
+        <form id="pickAdjustForm" class="form pick-adjust" novalidate hidden>
+          <div class="form-error" role="alert" hidden></div>
+          <div class="field-grid two">
+            <label class="field"><span>Mínimo de picking</span>
+              <input name="pick_min" type="number" min="0" max="1000000" step="1" value="${esc(l.pick_min ?? 0)}" required>
+              <small>Dispara o abastecimento quando a quantidade fica abaixo deste valor.</small>
+            </label>
+            <label class="field"><span>Máximo de picking</span>
+              <input name="pick_max" type="number" min="0" max="1000000" step="1" value="${esc(l.pick_max ?? 0)}" required>
+              <small>Use 0 para não limitar. Deve ser maior ou igual ao mínimo.</small>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button class="btn ghost" type="button" data-adjust-cancel>Cancelar</button>
+            <button class="btn primary" type="submit" data-adjust-save>Salvar picking</button>
+          </div>
+        </form>` : ''}
+    </section>`;
+}
+
+function bindLocationDetail(m, data, { reload, onChanged }) {
+  const l = data.location;
+  const pallets = data.pallets || [];
+  const heading = m.root.querySelector('#modal-title, .modal-head h2');
+  if (heading) heading.textContent = `Posição ${l.code}`;
+  const sub = m.root.querySelector('.modal-sub');
+  if (sub) sub.textContent = `${locTypeLabel(l.type)} · ${l.zone_code} ${l.zone_name} · rua ${l.aisle || '—'} · coluna ${l.bay} · nível ${l.level}`;
+  m.body.innerHTML = `
+    <div class="info-grid">
+      <div><span>Status</span><strong>${l.status === 'active' ? 'Ativa' : 'Bloqueada'}</strong></div>
+      <div><span>Capacidade</span><strong>${l.capacity > 0 ? `${fmtQty(l.pallets)}/${fmtQty(l.capacity)} paletes` : `${fmtQty(l.pallets)} paletes · sem limite`}</strong></div>
+      <div><span>Quantidade</span><strong>${fmtQty(l.qty)} ${esc(l.product_unit || '')}</strong></div>
+      <div><span>Produto fixo</span><strong>${l.product_sku ? `${esc(l.product_sku)} · ${esc(l.product_name)}` : '—'}</strong></div>
+      <div><span>Picking</span><strong>${l.pick_min > 0 ? `mín ${fmtQty(l.pick_min)} · máx ${fmtQty(l.pick_max || 0)}` : '—'}</strong></div>
+    </div>
+    ${l.notes ? `<p class="hint">${icon('edit', 14)} ${esc(l.notes)}</p>` : ''}
+    ${pickingPanelHtml(l)}
+    ${pallets.length ? `
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Palete</th><th>Produto</th><th>Lote</th><th>Validade</th><th class="num">Qtd</th></tr></thead>
+          <tbody>${pallets.map(p => `<tr>
+            <td class="mono strong">${esc(p.code)}</td>
+            <td>${esc(p.product_name)}<small class="muted block mono">${esc(p.product_sku)}</small></td>
+            <td class="mono">${esc(p.batch || '—')}</td>
+            <td>${p.expiry_date ? `${esc(fmtDate(p.expiry_date))} ${expiryBadge(p.expiry_status, p.days_to_expiry)}` : '<span class="muted">—</span>'}</td>
+            <td class="num mono">${fmtQty(p.qty)}</td>
+          </tr>`).join('')}</tbody>
+        </table>
+      </div>` : `<p class="modal-empty">${icon('box', 16)} Posição vazia.</p>`}`;
+
+  const replenishBtn = m.body.querySelector('[data-replenish]');
+  if (replenishBtn) {
+    replenishBtn.addEventListener('click', async () => {
+      setBusy(replenishBtn, true, 'Abastecendo…');
+      try {
+        const res = await post('/picking/replenish', { location_id: l.id });
+        toast(`Abastecimento FEFO: ${res.pallet.code} → ${res.pallet.location_code}.`);
+        if (onChanged) onChanged();
+        await reload();
+      } catch (err) {
+        toast(err.message, 'error');
+        setBusy(replenishBtn, false);
+      }
+    });
+  }
+
+  const adjustBtn = m.body.querySelector('[data-adjust]');
+  const form = m.body.querySelector('#pickAdjustForm');
+  if (adjustBtn && form) {
+    const setOpen = (open) => {
+      form.hidden = !open;
+      adjustBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        const inp = form.querySelector('input[name="pick_min"]');
+        if (inp) inp.focus();
+      }
+    };
+    adjustBtn.addEventListener('click', () => setOpen(form.hidden));
+    const cancel = form.querySelector('[data-adjust-cancel]');
+    if (cancel) cancel.addEventListener('click', () => setOpen(false));
+    const errBox = form.querySelector('.form-error');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errBox.hidden = true;
+      const f = form.elements;
+      const pickMin = Number(f.pick_min.value);
+      const pickMax = Number(f.pick_max.value);
+      if (!Number.isFinite(pickMin) || pickMin < 0 || !Number.isFinite(pickMax) || pickMax < 0) {
+        errBox.textContent = 'Informe valores válidos (0 ou mais).';
+        errBox.hidden = false;
+        return;
+      }
+      if (pickMax > 0 && pickMax < pickMin) {
+        errBox.textContent = 'O máximo de picking não pode ser menor que o mínimo.';
+        errBox.hidden = false;
+        return;
+      }
+      const saveBtn = form.querySelector('[data-adjust-save]');
+      setBusy(saveBtn, true, 'Salvando…');
+      try {
+        await put('/locations/' + l.id, {
+          code: l.code, zone_id: l.zone_id, type: l.type, aisle: l.aisle, bay: l.bay, level: l.level,
+          capacity: l.capacity, status: l.status, product_id: l.product_id || null,
+          pick_min: pickMin, pick_max: pickMax, notes: l.notes || ''
+        });
+        toast('Valores de picking atualizados.');
+        if (onChanged) onChanged();
+        await reload();
+      } catch (err) {
+        setBusy(saveBtn, false);
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+      }
+    });
+  }
+}
+
+async function openLocationDetail(locId, { onChanged } = {}) {
+  let closed = false;
   const m = openModal({
     title: 'Detalhe da posição',
     subtitle: '',
     size: 'lg',
-    body: spinner('Carregando posição…')
+    body: spinner('Carregando posição…'),
+    onClose: () => { closed = true; }
   });
-  try {
-    const d = await get('/locations/' + locId);
-    const l = d.location;
-    const pallets = d.pallets || [];
-    const heading = m.root.querySelector('#modal-title, .modal-head h2');
-    if (heading) heading.textContent = `Posição ${l.code}`;
-    const sub = m.root.querySelector('.modal-sub');
-    if (sub) sub.textContent = `${locTypeLabel(l.type)} · ${l.zone_code} ${l.zone_name} · rua ${l.aisle || '—'} · coluna ${l.bay} · nível ${l.level}`;
-    m.body.innerHTML = `
-      <div class="info-grid">
-        <div><span>Status</span><strong>${l.status === 'active' ? 'Ativa' : 'Bloqueada'}</strong></div>
-        <div><span>Capacidade</span><strong>${l.capacity > 0 ? `${fmtQty(l.pallets)}/${fmtQty(l.capacity)} paletes` : `${fmtQty(l.pallets)} paletes · sem limite`}</strong></div>
-        <div><span>Quantidade</span><strong>${fmtQty(l.qty)} ${esc(l.product_unit || '')}</strong></div>
-        <div><span>Produto fixo</span><strong>${l.product_sku ? `${esc(l.product_sku)} · ${esc(l.product_name)}` : '—'}</strong></div>
-        <div><span>Picking</span><strong>${l.pick_min > 0 ? `mín ${fmtQty(l.pick_min)} · máx ${fmtQty(l.pick_max || 0)}` : '—'}</strong></div>
-      </div>
-      ${l.notes ? `<p class="hint">${icon('edit', 14)} ${esc(l.notes)}</p>` : ''}
-      ${pallets.length ? `
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>Palete</th><th>Produto</th><th>Lote</th><th>Validade</th><th class="num">Qtd</th></tr></thead>
-            <tbody>${pallets.map(p => `<tr>
-              <td class="mono strong">${esc(p.code)}</td>
-              <td>${esc(p.product_name)}<small class="muted block mono">${esc(p.product_sku)}</small></td>
-              <td class="mono">${esc(p.batch || '—')}</td>
-              <td>${p.expiry_date ? `${esc(fmtDate(p.expiry_date))} ${expiryBadge(p.expiry_status, p.days_to_expiry)}` : '<span class="muted">—</span>'}</td>
-              <td class="num mono">${fmtQty(p.qty)}</td>
-            </tr>`).join('')}</tbody>
-          </table>
-        </div>` : `<p class="modal-empty">${icon('box', 16)} Posição vazia.</p>`}`;
-  } catch (err) {
-    m.body.innerHTML = `<p class="form-error">${esc(err.message)}</p>`;
-  }
+  const reload = async () => {
+    if (closed) return;
+    try {
+      const d = await get('/locations/' + locId);
+      if (!closed) bindLocationDetail(m, d, { reload, onChanged });
+    } catch (err) {
+      if (!closed) m.body.innerHTML = `<p class="form-error">${esc(err.message)}</p>`;
+    }
+  };
+  await reload();
 }
 
 export async function render(root) {
@@ -172,7 +294,7 @@ export async function render(root) {
     r.addEventListener('click', (e) => {
       if (e.target.closest('#mapRefresh')) return render(root);
       const cell = e.target.closest('[data-loc]');
-      if (cell) openLocationDetail(Number(cell.dataset.loc));
+      if (cell) openLocationDetail(Number(cell.dataset.loc), { onChanged: () => render(root) });
     }, { signal: ac.signal });
 
     const sel = r.querySelector('#mapZone');

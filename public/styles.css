@@ -668,6 +668,15 @@ input[type="checkbox"]:disabled { cursor: not-allowed; opacity: .55; }
 .pick-src-body { display: flex; flex-direction: column; gap: 3px; font-size: 13.5px; line-height: 1.4; min-width: 0; }
 .pick-src-body strong { font-size: 17px; font-weight: 700; }
 .pick-src .btn { align-self: flex-start; white-space: normal; }
+.pick-direct { margin-bottom: 14px; }
+.pick-direct .field-grid { align-items: start; }
+.pick-loc-line { margin-top: 4px; line-height: 1.5; }
+.pick-loc-line .badge { margin-left: 4px; }
+.pick-panel { margin: 14px 0 4px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--ink); }
+.pick-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.pick-panel-head p { margin-top: 4px; }
+.pick-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.pick-adjust { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 /* ---------- mapa ---------- */
 .map-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 12px 14px; margin-bottom: 16px; }

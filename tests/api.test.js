@@ -386,6 +386,49 @@ test('URDUME WMS — fluxo operacional completo', async (t) => {
     assert.equal(summary.data.counts.locations_picking, 1);
   });
 
+  await t.test('abastecimento FEFO por produto e ajuste de valores do picking', async () => {
+    const created = await admin.req('POST', '/api/locations', {
+      code: 'PIC-02', zone_id: zonePicking.id, type: 'picking', aisle: 'R01', bay: 2, level: 1,
+      capacity: 1, status: 'active', product_id: product.id, pick_min: 4, pick_max: 12
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
+    const pick2 = created.data.location;
+
+    // FEFO: a origem deve ser o palete b (+5), ainda em armazenagem.
+    const rep1 = await admin.req('POST', '/api/picking/replenish', { product_id: product.id });
+    assert.equal(rep1.status, 200, JSON.stringify(rep1.data));
+    assert.equal(rep1.data.pallet.code, pallets.b.code);
+    assert.equal(rep1.data.pallet.location_code, 'PIC-02');
+    assert.equal(rep1.data.movement.type, 'abastecimento');
+    assert.match(rep1.data.movement.note, /FEFO/);
+    assert.equal(rep1.data.location.id, pick2.id);
+
+    // posições de picking do produto agora estão abastecidas (no mínimo ou acima)
+    const repAgain = await admin.req('POST', '/api/picking/replenish', { product_id: product.id });
+    assert.equal(repAgain.status, 409);
+
+    // ajuste dos valores de picking: aumenta o mínimo e libera capacidade para outro palete
+    const adjusted = await admin.req('PUT', `/api/locations/${pick2.id}`, {
+      code: 'PIC-02', zone_id: zonePicking.id, type: 'picking', aisle: 'R01', bay: 2, level: 1,
+      capacity: 2, status: 'active', product_id: product.id, pick_min: 20, pick_max: 30, notes: ''
+    });
+    assert.equal(adjusted.status, 200, JSON.stringify(adjusted.data));
+    assert.equal(adjusted.data.location.pick_min, 20);
+    assert.equal(adjusted.data.location.pick_max, 30);
+
+    // novo abastecimento automático escolhe a próxima menor validade válida (a, +40)
+    const rep2 = await admin.req('POST', '/api/picking/replenish', { product_id: product.id });
+    assert.equal(rep2.status, 200, JSON.stringify(rep2.data));
+    assert.equal(rep2.data.pallet.code, pallets.a.code);
+    assert.equal(rep2.data.location.qty, 16);
+
+    // abastecimento explícito pelo mapa em posição cheia é recusado
+    const full = await admin.req('POST', '/api/picking/replenish', { location_id: pick2.id });
+    assert.equal(full.status, 409);
+    const detail = await admin.req('GET', `/api/locations/${pick2.id}`);
+    assert.equal(detail.data.pallets.length, 2);
+  });
+
   await t.test('editor de etiquetas — API de modelos', async () => {
     const list = await admin.req('GET', '/api/labels');
     assert.equal(list.status, 200);
