@@ -1,0 +1,17 @@
+{
+  "name": "urdume-wms",
+  "version": "0.1.0",
+  "private": true,
+  "description": "URDUME WMS — gestão de armazém (estrutura, produtos, movimentação, picking FEFO, etiquetas, mapa e relatórios).",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/api.test.js",
+    "demo": "node scripts/seed-demo.js",
+    "icons": "node scripts/make-icons.js"
+  }
+}
