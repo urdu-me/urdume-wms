@@ -429,6 +429,82 @@ test('URDUME WMS — fluxo operacional completo', async (t) => {
     assert.equal(detail.data.pallets.length, 2);
   });
 
+  await t.test('recebimento com endereçamento automático (posição, produto e normalização)', async () => {
+    const z = await admin.req('POST', '/api/zones', { code: 'AUT', name: 'Armazenagem automática', type: 'storage', color: '#A3B86C' });
+    assert.equal(z.status, 201);
+    const zone = z.data.zone;
+    const p = await admin.req('POST', '/api/products', {
+      sku: 'AUT-001', name: 'Produto automático', unit: 'UN',
+      controls_batch: true, controls_expiry: true, shelf_life_days: 30, weight_kg: 15, max_stack: 1
+    });
+    assert.equal(p.status, 201, JSON.stringify(p.data));
+    const prod = p.data.product;
+
+    const mkLoc = async (code, bay, level, capacity) => {
+      const r = await admin.req('POST', '/api/locations', {
+        code, zone_id: zone.id, type: 'pallet', aisle: 'R01', bay, level, capacity, status: 'active', product_id: prod.id
+      });
+      assert.equal(r.status, 201, JSON.stringify(r.data));
+      return r.data.location;
+    };
+    await mkLoc('AUT-R01-01-01', 1, 1, 3);
+    await mkLoc('AUT-R01-02-01', 2, 1, 1);
+    await mkLoc('AUT-R01-01-02', 1, 2, 1);
+
+    const mkPallet = async (extra = {}) => admin.req('POST', '/api/pallets', {
+      product_id: prod.id, qty: 10, batch: 'L1', expiry_date: addDays(30), auto_allocate: true, ...extra
+    });
+
+    // max_stack=1 limita a posição de capacidade 3 a um palete; nível 1 e coluna 1 têm prioridade.
+    const r1 = await mkPallet();
+    assert.equal(r1.status, 201, JSON.stringify(r1.data));
+    assert.equal(r1.data.allocation.allocated, true);
+    assert.equal(r1.data.allocation.location_code, 'AUT-R01-01-01');
+    assert.equal(r1.data.pallet.status, 'stored');
+    assert.equal(r1.data.pallet.location_code, 'AUT-R01-01-01');
+
+    const r2 = await mkPallet();
+    assert.equal(r2.data.allocation.location_code, 'AUT-R01-02-01');
+
+    const r3 = await mkPallet();
+    assert.equal(r3.data.allocation.location_code, 'AUT-R01-01-02');
+
+    // As posições fixas do produto já estão ocupadas; o próximo palete não pode ocupá-las
+    // (max_stack=1) e só pode ir para posição genérica livre ou ficar avulso.
+    const r4 = await mkPallet();
+    assert.equal(r4.status, 201);
+    const fixedCodes = ['AUT-R01-01-01', 'AUT-R01-02-01', 'AUT-R01-01-02'];
+    if (r4.data.allocation && r4.data.allocation.allocated) {
+      assert.ok(!fixedCodes.includes(r4.data.allocation.location_code), 'posição fixa não pode exceder max_stack');
+    } else {
+      assert.equal(r4.data.pallet.status, 'loose');
+    }
+
+    const movs = await admin.req('GET', `/api/movements?pallet_id=${r1.data.pallet.id}`);
+    assert.equal(movs.status, 200);
+    assert.ok(movs.data.movements.some(m => m.type === 'alocacao' && m.to_code === 'AUT-R01-01-01'));
+
+    // Produto com controle de lote não mistura lotes diferentes no mesmo endereço.
+    const p2 = (await admin.req('POST', '/api/products', {
+      sku: 'AUT-002', name: 'Produto lote', unit: 'UN', controls_batch: true, max_stack: 2
+    })).data.product;
+    const locD = await admin.req('POST', '/api/locations', {
+      code: 'AUT-R02-01-01', zone_id: zone.id, type: 'pallet', aisle: 'R02', bay: 1, level: 1, capacity: 2, status: 'active', product_id: p2.id
+    });
+    assert.equal(locD.status, 201);
+    const l1 = await admin.req('POST', '/api/pallets', { product_id: p2.id, qty: 5, batch: 'B1', auto_allocate: true });
+    assert.equal(l1.data.allocation.location_code, 'AUT-R02-01-01');
+    const l2 = await admin.req('POST', '/api/pallets', { product_id: p2.id, qty: 5, batch: 'B2', auto_allocate: true });
+    assert.equal(l2.status, 201);
+    if (l2.data.allocation && l2.data.allocation.allocated) {
+      assert.notEqual(l2.data.allocation.location_code, 'AUT-R02-01-01', 'lote diferente não compartilha o endereço');
+    } else {
+      assert.equal(l2.data.pallet.status, 'loose');
+    }
+    const locDDetail = await admin.req('GET', `/api/locations/${locD.data.location.id}`);
+    assert.equal(locDDetail.data.pallets.length, 1);
+  });
+
   await t.test('editor de etiquetas — API de modelos', async () => {
     const list = await admin.req('GET', '/api/labels');
     assert.equal(list.status, 200);

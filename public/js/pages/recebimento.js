@@ -36,16 +36,22 @@ export async function render(root) {
       ? `<a class="btn ghost sm" href="#/paletes">${icon('layers', 15)}Alocar avulsos (${loose.length})</a>`
       : '';
 
+    const receivedAllocation = lastReceived && lastReceived.allocation;
+    const wasAllocated = !!(receivedAllocation && receivedAllocation.allocated);
     const receivedHtml = lastReceived ? `
       <div class="success-panel" role="status">
         <div class="sp-icon">${icon('check', 20)}</div>
         <div class="sp-body">
-          <strong>Palete ${esc(lastReceived.code)} recebido como avulso</strong>
+          <strong>Palete ${esc(lastReceived.code)} ${wasAllocated ? `recebido e alocado em ${esc(receivedAllocation.location_code)}` : 'recebido como avulso'}</strong>
           <span class="muted">${esc(lastReceived.product_name)} · ${esc(lastReceived.product_sku)} · ${fmtQty(lastReceived.qty)} ${esc(lastReceived.product_unit || '')}${lastReceived.batch ? ' · lote ' + esc(lastReceived.batch) : ''}${lastReceived.expiry_date ? ' · val. ' + fmtDate(lastReceived.expiry_date) : ''}</span>
+          ${wasAllocated
+            ? `<span class="muted">${esc(receivedAllocation.zone_code || '')} · ${esc(receivedAllocation.zone_name || '')} · endereçamento automático</span>`
+            : receivedAllocation ? `<span class="muted">${esc(receivedAllocation.reason || 'Sem posição compatível livre.')}</span>` : ''}
         </div>
         <div class="sp-actions">
           <button class="btn primary sm" type="button" id="printLast">${icon('print', 15)}Imprimir etiqueta</button>
-          ${can('pallets.manage') ? `<a class="btn ghost sm" href="#/paletes">${icon('layers', 15)}Alocar</a>` : ''}
+          ${wasAllocated && can('map.view') ? `<a class="btn ghost sm" href="#/mapa">${icon('map', 15)}Ver mapa</a>` : ''}
+          ${!wasAllocated && can('pallets.manage') ? `<a class="btn ghost sm" href="#/paletes">${icon('layers', 15)}Alocar</a>` : ''}
           <button class="icon-btn" type="button" id="dismissLast" aria-label="Fechar aviso">${icon('x', 18)}</button>
         </div>
       </div>` : '';
@@ -81,7 +87,7 @@ export async function render(root) {
           <input name="note" maxlength="200" autocomplete="off" placeholder="Opcional">
         </label>
         <div class="form-actions">
-          <button class="btn primary" type="submit" id="recvSubmit">${icon('truck', 16)}Receber palete avulso</button>
+          <button class="btn primary" type="submit" id="recvSubmit">${icon('truck', 16)}Receber e alocar</button>
         </div>
       </form>` : emptyState('box', 'Nenhum produto ativo', 'Cadastre um produto ativo antes de receber paletes.',
         can('products.manage') ? `<a class="btn primary sm" href="#/produtos">${icon('plus', 15)}Cadastrar produto</a>` : '');
@@ -103,11 +109,11 @@ export async function render(root) {
       : `<div class="card-empty">${icon('check', 16)} Nenhum palete avulso aguardando alocação.</div>`;
 
     r.innerHTML = `
-      ${pageHead('Recebimento', 'Registre paletes avulsos na entrada. A alocação em posições é feita em Paletes avulsos.', actions)}
+      ${pageHead('Recebimento', 'Registre o palete na entrada. O endereço de armazenagem é definido automaticamente conforme posição, produto e normalização do palete.', actions)}
       ${receivedHtml}
       <div class="cols-2 rec-cols">
         <section class="card">
-          <div class="card-head"><div><h2>Receber palete avulso</h2><p class="muted">O palete entra sem endereço até ser alocado.</p></div></div>
+          <div class="card-head"><div><h2>Receber e alocar palete</h2><p class="muted">O palete vai para uma posição de armazenagem compatível; sem posição livre, fica avulso para alocação manual.</p></div></div>
           ${formHtml}
         </section>
         <section class="card">
@@ -160,7 +166,8 @@ export async function render(root) {
           batch: f.batch.value.trim(),
           expiry_date: f.expiry_date.value || '',
           code: f.code.value.trim().toUpperCase(),
-          note: f.note.value.trim()
+          note: f.note.value.trim(),
+          auto_allocate: true
         };
         if (payload.qty === '' || !(payload.qty > 0)) {
           errBox.textContent = 'Informe uma quantidade maior que zero.';
@@ -183,9 +190,13 @@ export async function render(root) {
         setBusy(submit, true, 'Recebendo…');
         try {
           const res = await post('/pallets', payload);
-          lastReceived = res.pallet;
+          lastReceived = { ...res.pallet, allocation: res.allocation };
           keepLastPending = true;
-          toast(`Palete ${res.pallet.code} recebido como avulso.`);
+          if (res.allocation && res.allocation.allocated) {
+            toast(`Palete ${res.pallet.code} recebido e alocado em ${res.allocation.location_code}.`);
+          } else {
+            toast(`Palete ${res.pallet.code} recebido como avulso — sem posição compatível livre.`, 'info');
+          }
           render(root);
         } catch (err) {
           setBusy(submit, false);

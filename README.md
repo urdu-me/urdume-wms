@@ -7,7 +7,7 @@ Aplicação full-stack em **Next.js (App Router, TypeScript)**: frontend PWA na 
 
 - **Estrutura** — zonas (armazenagem, picking, recebimento, expedição…), posições com rua/coluna/nível, capacidade de paletes, status e geração em lote.
 - **Produtos** — catálogo com unidade, código de barras, controles de lote/validade, vida útil, peso e empilhamento máximo.
-- **Recebimento** — entrada de paletes com lote, validade e quantidade; etiquetas geradas a partir do modelo padrão.
+- **Recebimento** — entrada de paletes com lote, validade e quantidade; endereçamento automático em posição de armazenagem compatível (produto, capacidade, empilhamento, lote/validade e produto fixo) e etiquetas geradas a partir do modelo padrão.
 - **Paletes avulsos** — alocação em lote com destino por linha (ou destino em massa), validação de capacidade e produto fixo, e impressão das etiquetas na sequência.
 - **Movimentação** — transferências horizontais, verticais ou combinadas, classificadas automaticamente pelo endereço (rua/coluna × nível), com pré-visualização do trajeto.
 - **Picking (FEFO)** — sugestões de abastecimento pela menor validade, ignorando vencidos e origens já em posição de picking; baixa pela quantidade alvo da face.
