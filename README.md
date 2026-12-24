@@ -13,7 +13,7 @@ Aplicação full-stack em **Next.js (App Router, TypeScript)**: frontend PWA na 
 - **Picking (FEFO)** — sugestões de abastecimento pela menor validade, ignorando vencidos e origens já em posição de picking; baixa pela quantidade alvo da face.
 - **Mapa do armazém** — visão por zona, rua, coluna e nível com ocupação, posições de picking e bloqueios; detalhe dos paletes ao tocar.
 - **Relatórios** — validade do estoque com criticidade ajustável (`crítico ≤ N dias`, `atenção ≤ N dias`), quantidades agrupadas por produto/posição/lote e exportação CSV.
-- **Etiquetas** — editor visual de modelos em milímetros (texto, código de barras Code 39 e caixas), com arraste na pré-visualização e impressão em rolo térmico (1 por página) ou folha A4.
+- **Etiquetas** — editor visual completo em milímetros: arraste e redimensione elementos por alças, alinhe, ajuste camadas, grade, zoom e desfazer/refazer; edite textos, código de barras Code 39 e molduras (fontes, cores, fundo, bordas, rotação e opacidade), com os dados do produto armazenado (SKU, nome, código de barras, descrição, unidade e peso) e do palete (lote, validade, quantidade, endereço e zona). Impressão em rolo térmico (1 por página) ou folha A4.
 - **Usuários & papéis** — permissões granulares por papel, proteção do papel Administrador e da própria conta, troca de senha pelo próprio usuário.
 
 ## Requisitos

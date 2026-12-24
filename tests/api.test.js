@@ -527,6 +527,45 @@ test('URDUME WMS — fluxo operacional completo', async (t) => {
     assert.equal(upd.status, 200);
     assert.equal(upd.data.template.name, 'Etiqueta teste 2');
 
+    // Editor completo: valida propriedades tipográficas, moldura e código de barras do produto.
+    const rich = await admin.req('POST', '/api/labels', {
+      name: 'Etiqueta completa', width_mm: 100, height_mm: 60,
+      elements: [
+        {
+          type: 'text', field: 'product_barcode', prefix: 'EAN ', x: 2, y: 2, w: 80,
+          font_family: 'serif', italic: true, underline: true, uppercase: true, color: '#112233',
+          background: '#ffeeaa', line_height: 1.3, letter_spacing: 0.2, padding: 1, h: 8,
+          valign: 'middle', rotation: 0, opacity: 0.9
+        },
+        { type: 'text', field: 'product_description', x: 2, y: 12, w: 90, font_size: 3 },
+        { type: 'barcode', field: 'product_barcode', x: 2, y: 20, w: 60, h: 14, show_text: true, color: '#001122', text_size: 2.8 },
+        { type: 'box', x: 1, y: 1, w: 98, h: 58, border_width: 0.5, border_style: 'dashed', border_color: '#334455', radius: 2, fill: '#fafafa' }
+      ]
+    });
+    assert.equal(rich.status, 201, JSON.stringify(rich.data));
+    const richTpl = rich.data.template;
+    assert.equal(richTpl.elements[0].font_family, 'serif');
+    assert.equal(richTpl.elements[0].italic, true);
+    assert.equal(richTpl.elements[0].h, 8);
+    assert.equal(richTpl.elements[0].background, '#FFEEAA');
+    assert.equal(richTpl.elements[2].field, 'product_barcode');
+    assert.equal(richTpl.elements[2].show_text, true);
+    assert.equal(richTpl.elements[3].border_style, 'dashed');
+    assert.equal(richTpl.elements[3].border_width, 0.5);
+    assert.equal((await admin.req('DELETE', `/api/labels/${richTpl.id}`)).status, 200);
+
+    const lblProduct = await admin.req('POST', '/api/products', {
+      sku: 'LBL-001', name: 'Produto etiqueta', barcode: '7891234567890',
+      description: 'Descrição do produto', unit: 'CX', weight_kg: 12.5
+    });
+    assert.equal(lblProduct.status, 201);
+    const lblPallet = await admin.req('POST', '/api/pallets', { product_id: lblProduct.data.product.id, qty: 3, batch: 'LBL' });
+    assert.equal(lblPallet.status, 201);
+    assert.equal(lblPallet.data.pallet.product_barcode, '7891234567890');
+    assert.equal(lblPallet.data.pallet.product_description, 'Descrição do produto');
+    assert.equal(lblPallet.data.pallet.product_unit, 'CX');
+    assert.equal(lblPallet.data.pallet.product_weight_kg, 12.5);
+
     assert.equal((await admin.req('POST', '/api/labels', {
       name: 'Inválida', elements: [{ type: 'text', field: 'hack', x: 0, y: 0 }]
     })).status, 400);

@@ -1,7 +1,7 @@
 /* URDUME WMS — service worker da PWA.
  * Precacheia a casca e os módulos do app. A API nunca é cacheada.
  */
-const VERSION = 'urdume-wms-v3';
+const VERSION = 'urdume-wms-v4';
 const PRECACHE = [
   '/',
   '/index.html',
