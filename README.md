@@ -1,7 +1,7 @@
 # URDUME WMS
 
 Sistema de gestão de armazém (WMS) da **URDUME** para coletor de dados e desktop web.
-Backend em Node 24 com SQLite (local via `node:sqlite` ou remoto no **Cloudflare D1**) e frontend PWA estático — **sem dependências externas e sem etapa de build**.
+Aplicação full-stack em **Next.js (App Router, TypeScript)**: frontend PWA na pasta `public/` e API em Route Handlers (`app/api/[...path]/route.ts`). Banco em SQLite — local via `node:sqlite` ou remoto no **Cloudflare D1**.
 
 ## Recursos
 
@@ -18,16 +18,18 @@ Backend em Node 24 com SQLite (local via `node:sqlite` ou remoto no **Cloudflare
 
 ## Requisitos
 
-- **Node.js 24 ou superior** (usa o módulo nativo `node:sqlite` e `fetch`; não há dependências npm a instalar).
+- **Node.js 24 ou superior** e `npm install` (Next.js 16, React 19 e TypeScript).
 
 ## Como rodar
 
 ```bash
-npm start          # http://localhost:4310 (escuta em 0.0.0.0 para o coletor na rede local)
-npm run dev        # mesma coisa, com reinício automático (node --watch)
+npm install
+npm run dev        # http://localhost:3000 (Next.js dev)
+# Para o coletor na rede local: npx next dev -H 0.0.0.0 -p 3000
+npm run build && npm start   # build + servidor de produção local (porta 3000)
 ```
 
-Sem configuração extra o app usa o SQLite local: no primeiro start o banco `data/wms.db` é criado e populado com papéis, permissões e o administrador inicial. Para usar o **Cloudflare D1**, veja a seção abaixo.
+Sem configuração extra o app usa o SQLite local: no primeiro acesso o banco `data/wms.db` é criado e populado com papéis, permissões e o administrador inicial. Para usar o **Cloudflare D1**, veja a seção abaixo.
 
 | Acesso inicial | Valor |
 | --- | --- |
@@ -40,7 +42,7 @@ Sem configuração extra o app usa o SQLite local: no primeiro start o banco `da
 
 ```bash
 npm run demo       # popula o banco com armazém de exemplo (zonas, 43 posições, 23 paletes, produtos e validades)
-npm start
+npm run dev
 ```
 
 O `npm run demo` é idempotente: se já houver zonas cadastradas, não altera nada. Ele também cria usuários de exemplo para cada papel:
@@ -54,7 +56,7 @@ O `npm run demo` é idempotente: se já houver zonas cadastradas, não altera na
 ### Testes
 
 ```bash
-npm test           # 12 testes de integração da API (sobe servidor efêmero em porta aleatória, sempre em SQLite local)
+npm test           # 12 testes de integração da API (sobe `next dev` efêmero em porta aleatória, sempre em SQLite local)
 ```
 
 ## Cloudflare D1 (produção)
@@ -74,14 +76,20 @@ Observações:
 
 - Cada consulta/transação é uma chamada HTTPS ao D1 (~50–200 ms). O código agrupa escritas relacionadas em `batch` atômico (alocação em lote, movimentação, etiquetas, geração de posições em blocos) e evita N+1 nas listagens.
 - O D1 não aceita `BEGIN`/`COMMIT` via API: transações são feitas com `batch` (tudo ou nada). A geração de posições em lote é enviada em blocos de 200 posições; uma falha no meio de uma geração muito grande pode deixar os blocos anteriores aplicados (os códigos são validados antes).
-- Para deploy na Vercel/serverless, o D1 é obrigatório: o sistema de arquivos da função é efêmero e não persiste o SQLite local. Configure as variáveis acima no projeto da Vercel. Sessões também ficam no banco configurado.
+- ### Deploy na Vercel
+
+O repositório é um projeto Next.js e pode ser importado diretamente na Vercel (sem Root Directory especial). Configure em **Settings → Environment Variables**:
+
+- `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, `CLOUDFLARE_API_TOKEN` (D1 — obrigatório em produção, pois o filesystem da função é efêmero)
+- `WMS_STORAGE=d1` (opcional; com as três variáveis acima o D1 é detectado automaticamente)
+- `WMS_ADMIN_NAME`, `WMS_ADMIN_EMAIL`, `WMS_ADMIN_PASSWORD` (usados só ao criar o banco/primeiro seed)
+
+O cookie de sessão recebe `Secure` automaticamente quando `VERCEL=1` (ou defina `WMS_SECURE_COOKIE=1`). Após salvar as variáveis, faça um novo deploy. O frontend estático (`public/`) e a API (`app/api/[...path]/route.ts`) sobem juntos no mesmo projeto.
 
 ## Configuração por variáveis de ambiente
 
 | Variável | Padrão | Descrição |
 | --- | --- | --- |
-| `WMS_PORT` (ou `PORT`) | `4310` | Porta HTTP |
-| `WMS_HOST` | `0.0.0.0` | Interface de escuta (`127.0.0.1` restringe ao desktop) |
 | `WMS_STORAGE` | detectado | `sqlite` (arquivo local) ou `d1` (Cloudflare D1) |
 | `WMS_DB` | `data/wms.db` | Caminho do arquivo SQLite local |
 | `CLOUDFLARE_ACCOUNT_ID` | — | Account ID do Cloudflare (D1) |
@@ -94,7 +102,7 @@ Observações:
 | `WMS_SECURE_COOKIE` | — | `1` adiciona `Secure` ao cookie de sessão (use atrás de HTTPS) |
 
 Cookies de sessão são `HttpOnly`, `SameSite=Lax`, com validade de 12 horas. Senhas são armazenadas com `scrypt` e sal individual.
-As variáveis podem ser definidas no ambiente ou em um arquivo `.env` na raiz (carregado automaticamente no start; `.env` está no `.gitignore`).
+As variáveis podem ser definidas no ambiente (inclusive no painel da Vercel) ou em um arquivo `.env` / `.env.local` na raiz — ambos ignorados pelo git. Porta/host do servidor local são definidos no CLI do Next (`next dev -p 3000 -H 0.0.0.0`).
 
 ## Permissões
 
@@ -131,17 +139,18 @@ Papéis iniciais: **Administrador** (`*`), **Supervisor**, **Operador** e **Cons
 ## PWA e coletor de dados
 
 - O app é instalável (manifest + service worker). O service worker guarda apenas os arquivos estáticos do app; **requisições `/api/` nunca são cacheadas**.
-- Para usar no coletor na mesma rede, acesse `http://<ip-do-servidor>:4310`. Para instalação como PWA com service worker em outros dispositivos, sirva via HTTPS (o `localhost` é exceção).
+- Para usar no coletor na mesma rede, acesse `http://<ip-do-servidor>:3000` (ou a URL HTTPS da Vercel). Para instalação como PWA com service worker em outros dispositivos, sirva via HTTPS (o `localhost` é exceção).
 - Os campos são dimensionados para toque (alvos ≥ 44 px), e a navegação vira gaveta em telas estreitas.
 - A impressão de etiquetas usa a caixa de diálogo do navegador: escolha *Rolo térmico (1 por página)* para impressora de etiquetas ou *Folha A4* para impressão em folha.
 
 ## Estrutura do projeto
 
 ```
-src/        backend (servidor HTTP, rotas da API, camada de banco SQLite/D1, permissões)
-public/     PWA (index.html, styles.css, sw.js, manifest, js/ e js/pages/)
+app/        Next.js App Router — `app/api/[...path]/route.ts` (Route Handler catch-all da API)
+lib/        db.js (SQLite/D1), app.js (despacho e sessão), routes.js (endpoints), http.js, permissions.js
+public/     PWA estático (index.html, styles.css, sw.js, manifest, js/ e js/pages/)
 scripts/    seed-demo.js (dados de demonstração) e make-icons.js (ícones PNG)
-tests/      api.test.js (integração da API com node:test)
+tests/      api.test.js (integração da API com node:test contra `next dev`)
 data/       banco SQLite local (ignorado pelo git)
 ```
 
@@ -149,6 +158,6 @@ data/       banco SQLite local (ignorado pelo git)
 
 - A API valida sessão e permissões em todas as rotas; a interface apenas oculta o que o papel não pode usar.
 - Códigos de barras de paletes e posições usam Code 39 (letras maiúsculas, dígitos, `- . espaço $ / + %`).
-- Não há HTTPS embutido: para expor além da rede local, coloque atrás de um proxy reverso com TLS e defina `WMS_SECURE_COOKIE=1`.
+- Não há HTTPS embutido no servidor local: para expor além da rede local, coloque atrás de um proxy reverso com TLS e defina `WMS_SECURE_COOKIE=1` (na Vercel, TLS e cookie `Secure` são automáticos).
 - SQLite local: faça backup do arquivo `data/wms.db` (SQLite em modo WAL; copie também `-wal`/`-shm` com o servidor parado, ou use `sqlite3 .backup`).
 - Cloudflare D1: use o **Time Travel** do painel do D1 para restaurar pontos no tempo; não coloque `CLOUDFLARE_API_TOKEN` no frontend, em logs ou em arquivos versionados. Em caso de vazamento, revogue o token no Cloudflare.

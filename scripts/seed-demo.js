@@ -1,8 +1,8 @@
 // Popula o banco do URDUME WMS com um armazém de demonstração.
 // Uso: npm run demo            (usa Cloudflare D1 se configurado, senão data/wms.db ou WMS_DB)
 // Idempotente: se já houver zonas cadastradas, não altera nada.
-import { db, nowISO, todayISO, seedDatabase, hashPassword, SEED_ADMIN } from '../src/db.js';
-import { DEFAULT_ROLES } from '../src/permissions.js';
+import { db, nowISO, todayISO, seedDatabase, hashPassword, SEED_ADMIN } from '../lib/db.js';
+import { DEFAULT_ROLES } from '../lib/permissions.js';
 
 const pad2 = n => String(n).padStart(2, '0');
 

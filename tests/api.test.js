@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,14 +28,23 @@ function freePort() {
 }
 
 async function waitForServer(base) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 400; i++) {
     try {
       const r = await fetch(base + '/api/health');
       if (r.ok) return;
     } catch { /* retry */ }
-    await new Promise(r => setTimeout(r, 80));
+    await new Promise(r => setTimeout(r, 100));
   }
   throw new Error('servidor não subiu');
+}
+
+function killTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  } else {
+    try { child.kill(); } catch { /* ignore */ }
+  }
 }
 
 function client(base) {
@@ -71,16 +80,20 @@ test('URDUME WMS — fluxo operacional completo', async (t) => {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   let logs = '';
-  const child = spawn(process.execPath, ['src/server.js'], {
-    cwd: ROOT,
-    env: { ...process.env, WMS_STORAGE: 'sqlite', WMS_NO_DOTENV: '1', WMS_DB: dbPath, WMS_PORT: String(port), WMS_HOST: '127.0.0.1' },
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
+  const child = spawn(
+    process.execPath,
+    ['node_modules/next/dist/bin/next', 'dev', '-p', String(port), '-H', '127.0.0.1'],
+    {
+      cwd: ROOT,
+      env: { ...process.env, WMS_STORAGE: 'sqlite', WMS_NO_DOTENV: '1', WMS_DB: dbPath, WMS_PORT: String(port), WMS_HOST: '127.0.0.1', NEXT_TELEMETRY_DISABLED: '1' },
+      stdio: ['ignore', 'pipe', 'pipe']
+    }
+  );
   child.stdout.on('data', d => { logs += d; });
   child.stderr.on('data', d => { logs += d; });
   t.after(async () => {
-    child.kill();
-    await new Promise(r => setTimeout(r, 150));
+    killTree(child);
+    await new Promise(r => setTimeout(r, 300));
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
